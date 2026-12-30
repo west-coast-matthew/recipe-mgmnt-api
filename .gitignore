@@ -1,7 +1,43 @@
+# Dependencies
 node_modules/
+
+# Build output
 dist/
+*.tsbuildinfo
+
+# Environment and secrets
 .env
-.env.local
-*.log
-.DS_Store
+.env.*
+!.env.example
+
+# Local data
 data/
+
+# Logs and process files
+logs/
+*.log
+*.pid
+
+# Test coverage and diagnostics
+coverage/
+*.cpuprofile
+*.heapsnapshot
+report.*.json
+
+# Caches and packed tarballs
+.npm/
+.eslintcache
+*.tgz
+
+# Editors
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# Claude Code personal settings
+.claude/settings.local.json
+
+# OS
+.DS_Store
+Thumbs.db
