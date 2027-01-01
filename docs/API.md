@@ -26,7 +26,7 @@ An ethnicity, or a region when it has a `parentId`. They nest to any depth.
 | `GET /dishes?q=` | Summaries. `q` is a keyword search. |
 | `GET /dishes/:id` | Everything, including full recipes and media |
 | `POST /dishes` | `{ name, description?, cuisineId?, keywords?, rating?, notes?, recipe? }`. `recipe` creates the first recipe with it. |
-| `PATCH /dishes/:id` | Also takes `primaryRecipeId`, which picks the main recipe |
+| `PATCH /dishes/:id` | Also takes `primaryRecipeId`, which picks the main recipe, and `coverMediaId`, which picks one of the dish's own images as its `cover` (null: the oldest one) |
 | `DELETE /dishes/:id` | Deletes its recipes and the meals planned with them. 204. |
 
 ## Recipes
@@ -34,7 +34,7 @@ An ethnicity, or a region when it has a `parentId`. They nest to any depth.
 | Call | Notes |
 | --- | --- |
 | `POST /dishes/:id/recipes` | Adds a variant to a dish |
-| `GET`, `PATCH`, `DELETE /recipes/:id` | `ingredients` and `steps` are replaced as a whole when sent |
+| `GET`, `PATCH`, `DELETE /recipes/:id` | `ingredients` and `steps` are replaced as a whole when sent. Send a step's `id` to keep its media; steps left out are deleted with theirs. |
 | `POST /recipe-imports` | `{ url, html? }` → a draft to review. **Saves nothing.** |
 
 ```json
@@ -56,11 +56,18 @@ addresses. Some sites block automated requests; send the page source as `html` a
 
 | Call | Notes |
 | --- | --- |
-| `POST /media` | `{ dishId or recipeId, kind, provider, url or storageKey, caption?, fileName?, mimeType?, size? }` |
-| `DELETE /media/:id` | 204 |
+| `POST /media` | `{ dishId, recipeId or stepId, kind, provider, url or storageKey, caption?, fileName?, mimeType?, size? }` |
+| `POST /media/uploads?dishId=&fileName=` | Or `recipeId` or `stepId`. The body is the file itself, with its `Content-Type`; 201 with the media |
+| `POST /media/:id/copy` | Downloads a linked (`external`) image or video file and keeps it on the asset server instead. 422 `IMPORT_FAILED` when the address isn't a file or can't be read; the link then stays. |
+| `PATCH /media/:id` | `{ bookmarks: [{ time, title }] }` replaces a video's bookmarks; `time` is in seconds |
+| `DELETE /media/:id` | 204. Also deletes an uploaded file from the asset server |
 
-`provider` is `external` (a web address) or `browser` (emulated upload: the API stores only the
-reference, the bytes are in the uploader's browser).
+`provider` is one of:
+
+- `dam`: uploaded to the asset server (dam-api). `storageKey` is the asset id and `url` is the address
+  to load the file from, straight from that server. Created only by `/media/uploads`.
+- `external`: a web address.
+- `browser`: an old emulated upload. The bytes are in the uploader's browser and `url` is null.
 
 ## Meal plan
 

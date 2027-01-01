@@ -113,6 +113,10 @@ export class StepEntity {
   @PrimaryColumn({ type: 'int', unsigned: true })
   position: number
 
+  /** Stays the same when the recipe is edited, so the step's media stays with it. */
+  @Column({ type: 'char', length: 36 })
+  id: string
+
   @ManyToOne(() => RecipeEntity, (r) => r.steps, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'recipeId', foreignKeyConstraintName: 'FK_recipe_steps_recipeId' })
   recipe?: RecipeEntity

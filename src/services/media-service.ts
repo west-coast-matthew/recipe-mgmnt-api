@@ -1,34 +1,98 @@
 import { randomUUID } from 'node:crypto'
+import type { Readable } from 'node:stream'
 import type { DataSource, EntityManager } from 'typeorm'
 import { DishEntity } from '../entities/DishEntity'
 import { MediaEntity } from '../entities/MediaEntity'
-import { RecipeEntity } from '../entities/RecipeEntity'
+import { RecipeEntity, StepEntity } from '../entities/RecipeEntity'
 import { ApiError } from '../errors/api-error'
+import { fetchMedia, FetchError, type Download } from '../lib/safe-fetch'
 import { FieldReader, isUuid, requireObject } from '../lib/validation'
-import { LIMITS } from '../types'
-import type { MediaStorageRegistry } from './media-storage'
+import { LIMITS, type Bookmark } from '../types'
+import type { MediaStorageRegistry, StoredMediaRef } from './media-storage'
 
-type Owner = { dishId: string; recipeId: null } | { dishId: null; recipeId: string }
+type Owner = Pick<MediaEntity, 'dishId' | 'recipeId' | 'stepId'>
 
 export class MediaService {
   constructor(
     private readonly db: DataSource,
     private readonly storage: MediaStorageRegistry,
+    private readonly download: (address: string) => Promise<Download> = fetchMedia,
   ) {}
 
-  /** Attaches a stored file or a web address to a dish or a recipe. */
+  /** Attaches a stored file or a web address to a dish, a recipe or a step. */
   create(body: unknown): Promise<MediaEntity> {
     const input = requireObject(body)
     return this.db.transaction(async (em) => {
-      const { dishId, recipeId } = input
-      if ((dishId === undefined) === (recipeId === undefined))
-        throw new ApiError('VALIDATION_FAILED', [{ field: 'dishId', message: 'Send either a dishId or a recipeId.' }])
-      const id = dishId ?? recipeId
-      const exists = isUuid(id) && (await (dishId !== undefined ? em.existsBy(DishEntity, { id }) : em.existsBy(RecipeEntity, { id })))
-      if (!exists) throw new ApiError('NOT_FOUND')
-      const owner: Owner = dishId !== undefined ? { dishId: id.toLowerCase(), recipeId: null } : { dishId: null, recipeId: id.toLowerCase() }
-      return this.attach(em, owner, input)
+      return this.attach(em, await this.owner(em, input), input)
     })
+  }
+
+  /** Sends a file to the asset server and attaches it to a dish, a recipe or a step. */
+  async upload(params: Record<string, unknown>, mimeType: string, content: Readable): Promise<MediaEntity> {
+    const read = new FieldReader(params)
+    const fileName = read.requiredText('fileName', 255, true, 'The file needs a name.')
+    if (!/^(image|video)\/[\w.+-]+$/.test(mimeType)) read.fail('file', 'Only images and videos can be added.')
+    read.done()
+    const owner = await this.owner(this.db.manager, params)
+
+    const { uploads } = this.storage
+    const stored = await uploads.upload({ fileName: fileName!, mimeType, content })
+    const id = randomUUID()
+    try {
+      await this.db.manager.insert(MediaEntity, { id, ...owner, ...stored, provider: uploads.provider })
+      return await this.db.manager.findOneByOrFail(MediaEntity, { id })
+    } catch (error) {
+      // Don't leave an asset behind that nothing refers to, e.g. when the dish was deleted meanwhile.
+      await this.release([{ provider: uploads.provider, storageKey: stored.storageKey, kind: stored.kind, url: null }])
+      throw error
+    }
+  }
+
+  /** Replaces a link to an image or video file elsewhere with our own copy on the asset server. */
+  async copy(id: string): Promise<MediaEntity> {
+    const media = await this.db.manager.findOneBy(MediaEntity, { id })
+    if (!media) throw new ApiError('NOT_FOUND')
+    const { uploads } = this.storage
+    if (media.provider === uploads.provider) return media
+    if (media.provider !== 'external' || !media.url) throw new ApiError('VALIDATION_FAILED', [{ field: 'id', message: 'Only linked images and videos can be copied.' }])
+
+    let file: Download | undefined
+    let failure: unknown
+    try {
+      file = await this.download(media.url)
+      file.content.on('error', (error) => (failure = error))
+      const stored = await uploads.upload(file)
+      const { affected } = await this.db.manager.update(MediaEntity, { id, provider: 'external' }, { ...stored, provider: uploads.provider, url: null })
+      if (!affected) {
+        // Removed, or copied by another request, while this was downloading.
+        await this.release([{ provider: uploads.provider, storageKey: stored.storageKey, kind: stored.kind, url: null }])
+        const now = await this.db.manager.findOneBy(MediaEntity, { id })
+        if (!now) throw new ApiError('NOT_FOUND')
+        return now
+      }
+      return await this.db.manager.findOneByOrFail(MediaEntity, { id })
+    } catch (error) {
+      // When the download breaks off, the upload fails too; the download's error is the one that explains it.
+      const cause = failure ?? error
+      if (cause instanceof FetchError) throw new ApiError('IMPORT_FAILED', undefined, cause.message)
+      throw cause
+    } finally {
+      file?.content.destroy()
+    }
+  }
+
+  private async owner(em: EntityManager, { dishId, recipeId, stepId }: Record<string, unknown>): Promise<Owner> {
+    if ([dishId, recipeId, stepId].filter((id) => id !== undefined).length !== 1)
+      throw new ApiError('VALIDATION_FAILED', [{ field: 'dishId', message: 'Send either a dishId, a recipeId or a stepId.' }])
+    const id = dishId ?? recipeId ?? stepId
+    if (isUuid(id)) {
+      const none = { dishId: null, recipeId: null, stepId: null }
+      if (dishId !== undefined && (await em.existsBy(DishEntity, { id }))) return { ...none, dishId: id.toLowerCase() }
+      if (recipeId !== undefined && (await em.existsBy(RecipeEntity, { id }))) return { ...none, recipeId: id.toLowerCase() }
+      const step = stepId !== undefined && (await em.findOneBy(StepEntity, { id }))
+      if (step) return { ...none, recipeId: step.recipeId, stepId: step.id }
+    }
+    throw new ApiError('NOT_FOUND')
   }
 
   /** Validates and saves one media reference inside the caller's transaction. */
@@ -62,6 +126,27 @@ export class MediaService {
     return em.findOneByOrFail(MediaEntity, { id })
   }
 
+  /** Replaces a video's bookmarks. */
+  async update(id: string, body: unknown): Promise<MediaEntity> {
+    const sent = requireObject(body).bookmarks
+    const media = await this.db.manager.findOneBy(MediaEntity, { id })
+    if (!media) throw new ApiError('NOT_FOUND')
+    const fail = (message: string): never => {
+      throw new ApiError('VALIDATION_FAILED', [{ field: 'bookmarks', message }])
+    }
+    if (media.kind !== 'video') fail('Only videos can have bookmarks.')
+    if (!Array.isArray(sent) || sent.length > LIMITS.bookmarks) return fail(`Send a list of up to ${LIMITS.bookmarks} bookmarks.`)
+    const bookmarks = sent.map((entry): Bookmark => {
+      const { time, title } = (entry ?? {}) as Record<string, unknown>
+      if (typeof time !== 'number' || !(time >= 0 && time <= 86_400)) return fail('Each bookmark needs a time in the video.')
+      const text = typeof title === 'string' ? title.trim() : ''
+      if (!text || text.length > LIMITS.bookmarkTitle) return fail(`Give each bookmark a title of up to ${LIMITS.bookmarkTitle} characters.`)
+      return { time: Math.round(time * 10) / 10, title: text }
+    })
+    await this.db.manager.update(MediaEntity, { id }, { bookmarks: bookmarks.sort((a, b) => a.time - b.time) })
+    return this.db.manager.findOneByOrFail(MediaEntity, { id })
+  }
+
   async delete(id: string): Promise<void> {
     const media = await this.db.manager.findOneBy(MediaEntity, { id })
     if (!media) throw new ApiError('NOT_FOUND')
@@ -70,12 +155,14 @@ export class MediaService {
   }
 
   /** Tells each file's storage it is no longer needed. The rows are already gone, so a failure is only logged. */
-  async release(media: MediaEntity[]): Promise<void> {
-    for (const m of media) {
-      await this.storage
-        .get(m.provider)
-        ?.remove(m)
-        .catch((error: unknown) => console.warn(`[media] couldn't remove ${m.provider}/${m.storageKey}:`, error))
-    }
+  async release(media: (StoredMediaRef & { provider: string })[]): Promise<void> {
+    await Promise.all(
+      media.map((m) =>
+        this.storage
+          .get(m.provider)
+          ?.remove(m)
+          .catch((error: unknown) => console.warn(`[media] couldn't remove ${m.provider}/${m.storageKey}:`, error)),
+      ),
+    )
   }
 }

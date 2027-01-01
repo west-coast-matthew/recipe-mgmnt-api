@@ -1,5 +1,5 @@
 import { ApiError } from '../errors/api-error'
-import { LIMITS, type FieldError, type LineInput, type Rating } from '../types'
+import { LIMITS, type FieldError, type Rating, type StepInput } from '../types'
 import { sanitizeNotes } from './notes'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -117,19 +117,19 @@ export class FieldReader {
   }
 
   /** Ingredient or step lines. Blank ones are dropped. */
-  lines(field: string, maxText: number): LineInput[] | undefined {
+  lines(field: string, maxText: number): StepInput[] | undefined {
     const value = this.input[field]
     if (value === undefined) return undefined
     if (!Array.isArray(value)) return this.fail(field, 'Send a list of lines.')
     if (value.length > LIMITS.lines) return this.fail(field, `Keep this under ${LIMITS.lines} lines.`)
-    const lines: LineInput[] = []
+    const lines: StepInput[] = []
     for (const [i, entry] of value.entries()) {
-      const { text, section } = (entry ?? {}) as Record<string, unknown>
+      const { id, text, section } = (entry ?? {}) as Record<string, unknown>
       if (typeof text !== 'string' || (section !== undefined && section !== null && typeof section !== 'string'))
         return this.fail(field, `Line ${i + 1} must be text.`)
       if (text.trim().length > maxText) return this.fail(field, `Line ${i + 1} is longer than ${maxText} characters.`)
       if ((section?.trim().length ?? 0) > LIMITS.section) return this.fail(field, `The heading of line ${i + 1} is longer than ${LIMITS.section} characters.`)
-      if (text.trim()) lines.push({ section: section?.trim() || null, text: text.trim() })
+      if (text.trim()) lines.push({ ...(isUuid(id) && { id: id.toLowerCase() }), section: section?.trim() || null, text: text.trim() })
     }
     return lines
   }

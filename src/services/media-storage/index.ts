@@ -1,22 +1,36 @@
+import type { Readable } from 'node:stream'
+import { config } from '../../config'
 import type { MediaKind } from '../../types'
+import { DamMediaStorage } from './dam'
 
 /**
  * The boundary between this API and wherever images and videos are kept.
  *
  * A media row stores only a provider name plus a storageKey or a url. Everything that
- * depends on the actual backend goes through the MediaStorage registered under that name,
- * so connecting the digital asset management server means:
- *
- *   1. write a class implementing MediaStorage with its own `provider` name;
- *   2. register it in createMediaStorage();
- *   3. have the UI's upload side (recipe-mgmnt-ui/src/services/media-storage) use it.
- *
- * Existing rows keep their old provider name and keep working.
+ * depends on the actual backend goes through the MediaStorage registered under that name.
+ * New uploads go to the digital asset management server (dam.ts). Rows saved with another
+ * provider keep working.
  */
 export interface StoredMediaRef {
   kind: MediaKind
   storageKey: string | null
   url: string | null
+}
+
+/** A file on its way in. */
+export interface MediaUpload {
+  fileName: string
+  mimeType: string
+  content: Readable
+}
+
+/** What a storage knows about a file it has just taken in. */
+export interface StoredUpload {
+  kind: MediaKind
+  storageKey: string
+  fileName: string
+  mimeType: string
+  size: number
 }
 
 export interface MediaStorage {
@@ -49,8 +63,8 @@ class ExternalMediaStorage implements MediaStorage {
 }
 
 /**
- * Stand-in for uploads until the asset management server is connected. The UI keeps the
- * bytes in the browser that uploaded them; this API only remembers the key.
+ * Uploads from before the asset management server was connected. The bytes are in the browser
+ * that uploaded them; this API only remembers the key.
  */
 class BrowserMediaStorage implements MediaStorage {
   readonly provider = 'browser'
@@ -68,12 +82,17 @@ class BrowserMediaStorage implements MediaStorage {
 export class MediaStorageRegistry {
   private readonly byProvider: Map<string, MediaStorage>
 
-  constructor(storages: MediaStorage[]) {
-    this.byProvider = new Map(storages.map((s) => [s.provider, s]))
+  constructor(
+    /** Where new uploads go. */
+    readonly uploads: DamMediaStorage,
+    others: MediaStorage[],
+  ) {
+    this.byProvider = new Map([uploads, ...others].map((s) => [s.provider, s]))
   }
   get(provider: string): MediaStorage | undefined {
     return this.byProvider.get(provider)
   }
 }
 
-export const createMediaStorage = () => new MediaStorageRegistry([new ExternalMediaStorage(), new BrowserMediaStorage()])
+export const createMediaStorage = ({ url, catalog } = config.dam) =>
+  new MediaStorageRegistry(new DamMediaStorage(url, catalog), [new ExternalMediaStorage(), new BrowserMediaStorage()])

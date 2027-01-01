@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { type DataSource, type EntityManager, type FindOptionsRelations } from 'typeorm'
+import { In, type DataSource, type EntityManager, type FindOptionsRelations } from 'typeorm'
 import { DishEntity } from '../entities/DishEntity'
+import { MediaEntity } from '../entities/MediaEntity'
 import { IngredientEntity, RecipeEntity, StepEntity } from '../entities/RecipeEntity'
 import { ApiError } from '../errors/api-error'
 import { parseIngredient } from '../lib/ingredients'
 import { fetchPage, FetchError } from '../lib/safe-fetch'
 import { extractRecipe } from '../lib/recipe-import'
 import { FieldReader, requireObject } from '../lib/validation'
-import { LIMITS, type ImportedRecipe, type LineInput } from '../types'
+import { LIMITS, type ImportedRecipe, type LineInput, type StepInput } from '../types'
 import type { MediaService } from './media-service'
 
 export const RECIPE_RELATIONS: FindOptionsRelations<RecipeEntity> = { ingredients: true, steps: true, media: true }
@@ -44,15 +45,16 @@ export class RecipeService {
     await em.insert(RecipeEntity, { ...fields, title: fields.title!, id, dishId: dish.id })
     await this.saveIngredients(em, id, ingredients ?? [])
     await this.saveSteps(em, id, steps ?? [])
-    for (const item of (input.media as unknown[] | undefined) ?? []) await this.media.attach(em, { dishId: null, recipeId: id }, item, `${prefix}media.`)
+    for (const item of (input.media as unknown[] | undefined) ?? []) await this.media.attach(em, { dishId: null, recipeId: id, stepId: null }, item, `${prefix}media.`)
     if (!dish.primaryRecipeId) await em.update(DishEntity, { id: dish.id }, { primaryRecipeId: id })
     return this.find(em, id)
   }
 
-  /** Partial update. Sending ingredients or steps replaces the whole list. */
-  update(id: string, body: unknown): Promise<RecipeEntity> {
-    return this.db.transaction(async (em) => {
-      await this.find(em, id)
+  /** Partial update. Sending ingredients or steps replaces the whole list; steps that are left out take their media with them. */
+  async update(id: string, body: unknown): Promise<RecipeEntity> {
+    const unused: MediaEntity[] = []
+    const updated = await this.db.transaction(async (em) => {
+      const before = await this.find(em, id)
       const { fields, ingredients, steps } = this.read(requireObject(body), false)
       if (Object.keys(fields).length) await em.update(RecipeEntity, { id }, fields)
       if (ingredients) {
@@ -61,10 +63,14 @@ export class RecipeService {
       }
       if (steps) {
         await em.delete(StepEntity, { recipeId: id })
-        await this.saveSteps(em, id, steps)
+        const kept = await this.saveSteps(em, id, steps, before.steps)
+        unused.push(...(before.media ?? []).filter((m) => m.stepId && !kept.has(m.stepId)))
+        if (unused.length) await em.delete(MediaEntity, { id: In(unused.map((m) => m.id)) })
       }
       return this.find(em, id)
     })
+    await this.media.release(unused)
+    return updated
   }
 
   /** Deletes the recipe. If it was the dish's main recipe, the oldest remaining one takes over. */
@@ -141,8 +147,14 @@ export class RecipeService {
     )
   }
 
-  private async saveSteps(em: EntityManager, recipeId: string, lines: LineInput[]) {
-    if (!lines.length) return
-    await em.insert(StepEntity, lines.map(({ section, text }, position) => ({ recipeId, position, section: section ?? null, text })))
+  /** Saves the steps in order and returns their ids. A step that was there before keeps its id, and with it its media. */
+  private async saveSteps(em: EntityManager, recipeId: string, lines: StepInput[], before: StepEntity[] = []): Promise<Set<string>> {
+    const left = new Map(before.map((s) => [s.id, s.text]))
+    const take = (id: string | undefined) => (id && left.delete(id) ? id : undefined)
+    const known = lines.map(({ id }) => take(id))
+    // Without an id, the same words mean the same step.
+    const ids = lines.map(({ text }, i) => known[i] ?? take([...left].find(([, old]) => old === text)?.[0]) ?? randomUUID())
+    if (lines.length) await em.insert(StepEntity, lines.map(({ section, text }, position) => ({ id: ids[position], recipeId, position, section: section ?? null, text })))
+    return new Set(ids)
   }
 }

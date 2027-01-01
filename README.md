@@ -15,11 +15,16 @@ to compare. One of them is the main recipe.
    GRANT ALL ON recipe_mgmnt.* TO 'recipe_mgmnt'@'%';
    ```
 
-2. `cp .env.example .env` and fill in the database settings.
+2. Copy `.env.example` to `/etc/app-configs/recipe-mgmnt/.env` and fill in the database settings.
+   recipe-mgmnt-ui reads the same file.
 3. `npm install && npm run dev`. It listens on http://127.0.0.1:3003 and creates its tables on first start.
 
-Production: put the settings in `/etc/app-configs/recipe-mgmnt/.env` and run `bin/startup.sh --build`,
+Production: with the same settings file in place, run `bin/startup.sh --build`,
 or use `ecosystem.config.js` with pm2.
+
+Uploaded images and videos are kept by the asset server (dam-api) at `DAM_URL`. Uploads and deletes go
+through this API; browsers load the files from the asset server directly, so they must be able to reach it.
+They are in the catalog `DAM_CATALOG` (`recipe-media`), which the first upload creates if it's missing.
 
 There is no login. Keep it on a trusted network.
 
@@ -38,7 +43,7 @@ There is no login. Keep it on a trusted network.
 ```
 src/routes/                  HTTP to service calls
 src/services/                rules, one service per resource
-src/services/media-storage/  storage abstraction: add the digital asset server here
+src/services/media-storage/  storage abstraction: asset server (dam.ts), web links
 src/lib/                     ingredient parsing, importing, shopping list sums, sanitizing
 src/entities/, migrations/   database
 docs/API.md                  endpoint reference

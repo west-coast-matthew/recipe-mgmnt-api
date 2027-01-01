@@ -146,9 +146,12 @@ function parseMedia(recipe: Json, base: string): CreateMediaInput[] {
     }
   }
   for (const v of list(recipe.video)) {
-    const url = isObject(v) ? (webUrl(v.embedUrl, base) ?? webUrl(v.contentUrl, base)) : null
+    if (!isObject(v)) continue
+    // The file itself when there is one: it can be saved, a player page can't.
+    const file = webUrl(v.contentUrl, base)
+    const url = file && /\.(mp4|m4v|webm|mov)$/i.test(new URL(file).pathname) ? file : (webUrl(v.embedUrl, base) ?? file)
     if (url) {
-      media.push({ kind: 'video', provider: 'external', url, caption: clip(line((v as Json).name), LIMITS.caption) || null })
+      media.push({ kind: 'video', provider: 'external', url, caption: clip(line(v.name), LIMITS.caption) || null })
       break
     }
   }

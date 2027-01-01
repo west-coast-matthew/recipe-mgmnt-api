@@ -34,6 +34,10 @@ export class DishEntity {
   @Column({ type: 'char', length: 36, nullable: true })
   primaryRecipeId: string | null
 
+  /** The image picked as the default. No foreign key, as above; once that image is gone it has no effect. */
+  @Column({ type: 'char', length: 36, nullable: true })
+  coverMediaId: string | null
+
   @OneToMany(() => KeywordEntity, (k) => k.dish)
   keywords?: KeywordEntity[]
 

@@ -53,6 +53,16 @@ export function apiRouter(db: DataSource, storage: MediaStorageRegistry): Router
 
   /* ----- Media ----- */
   router.post('/media', async (req, res) => void res.status(201).json({ data: to.media(await media.create(req.body)) }))
+  // The request body is the file itself, streamed on to the asset server.
+  router.post('/media/uploads', async (req, res) => {
+    try {
+      res.status(201).json({ data: to.media(await media.upload(req.query, req.get('content-type') ?? '', req)) })
+    } finally {
+      req.resume() // Drop what's left after an early failure, so the client gets to read the answer.
+    }
+  })
+  router.post('/media/:id/copy', async (req, res) => void res.json({ data: to.media(await media.copy(id(req.params.id))) }))
+  router.patch('/media/:id', async (req, res) => void res.json({ data: to.media(await media.update(id(req.params.id), req.body)) }))
   router.delete('/media/:id', async (req, res) => {
     await media.delete(id(req.params.id))
     res.status(204).end()

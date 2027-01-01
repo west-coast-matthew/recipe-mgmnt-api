@@ -1,11 +1,11 @@
 import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn } from 'typeorm'
-import { LIMITS, type MediaKind } from '../types'
+import { LIMITS, type Bookmark, type MediaKind } from '../types'
 import { DishEntity } from './DishEntity'
 import { RecipeEntity } from './RecipeEntity'
 
 /**
  * A reference to an image or video held by a storage provider (services/media-storage).
- * Belongs to exactly one dish or recipe.
+ * Belongs to exactly one dish or recipe, or to a step of a recipe.
  */
 @Entity({ name: 'media' })
 export class MediaEntity {
@@ -27,6 +27,10 @@ export class MediaEntity {
   @ManyToOne(() => RecipeEntity, (r) => r.media, { onDelete: 'CASCADE', nullable: true })
   @JoinColumn({ name: 'recipeId', foreignKeyConstraintName: 'FK_media_recipeId' })
   recipe?: RecipeEntity | null
+
+  /** The step of that recipe it illustrates, if any. No foreign key: steps are rewritten on every edit. RecipeService removes media of deleted steps. */
+  @Column({ type: 'char', length: 36, nullable: true })
+  stepId: string | null
 
   @Column({ type: 'varchar', length: 10 })
   kind: MediaKind
@@ -51,6 +55,10 @@ export class MediaEntity {
 
   @Column({ type: 'bigint', unsigned: true, nullable: true, transformer: { to: (v: number | null) => v, from: (v: string | null) => (v === null ? null : Number(v)) } })
   size: number | null
+
+  /** Titled moments of a video, in order. */
+  @Column({ type: 'simple-json', nullable: true })
+  bookmarks: Bookmark[] | null
 
   @CreateDateColumn({ type: 'datetime', precision: 3, default: () => 'CURRENT_TIMESTAMP(3)' })
   createdAt: Date

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Brackets, type DataSource, type EntityManager, In } from 'typeorm'
 import { CuisineEntity } from '../entities/CuisineEntity'
 import { DishEntity, KeywordEntity } from '../entities/DishEntity'
+import { MediaEntity } from '../entities/MediaEntity'
 import { RecipeEntity } from '../entities/RecipeEntity'
 import { ApiError } from '../errors/api-error'
 import { FieldReader, isUuid, requireObject } from '../lib/validation'
@@ -87,6 +88,12 @@ export class DishService {
         if (!isUuid(recipeId) || !(await em.existsBy(RecipeEntity, { id: recipeId, dishId: id })))
           throw new ApiError('VALIDATION_FAILED', [{ field: 'primaryRecipeId', message: "That recipe isn't one of this dish's recipes." }])
         changes.primaryRecipeId = recipeId.toLowerCase()
+      }
+      if (input.coverMediaId !== undefined) {
+        const mediaId = input.coverMediaId
+        if (mediaId !== null && (!isUuid(mediaId) || !(await em.existsBy(MediaEntity, { id: mediaId, dishId: id, kind: 'image' }))))
+          throw new ApiError('VALIDATION_FAILED', [{ field: 'coverMediaId', message: "That isn't one of this dish's images." }])
+        changes.coverMediaId = mediaId && mediaId.toLowerCase()
       }
       if (Object.keys(changes).length) await em.update(DishEntity, { id }, changes)
       if (keywords) {

@@ -6,7 +6,7 @@ import { errorHandler, notFound } from './middleware/error-handler'
 import { apiRouter } from './routes'
 import { createMediaStorage } from './services/media-storage'
 
-export function createApp(dataSource: DataSource): Express {
+export function createApp(dataSource: DataSource, storage = createMediaStorage()): Express {
   const app = express()
   const { corsOrigins } = config.server
 
@@ -25,7 +25,7 @@ export function createApp(dataSource: DataSource): Express {
     const ok = await dataSource.query('SELECT 1').then(() => true, () => false)
     res.status(ok ? 200 : 503).json({ status: ok ? 'ok' : 'unavailable' })
   })
-  app.use('/api', apiRouter(dataSource, createMediaStorage()))
+  app.use('/api', apiRouter(dataSource, storage))
 
   app.use(notFound)
   app.use(errorHandler)

@@ -15,6 +15,7 @@ export class Serializer {
     id: m.id,
     dishId: m.dishId,
     recipeId: m.recipeId,
+    stepId: m.stepId,
     kind: m.kind,
     provider: m.provider,
     storageKey: m.storageKey,
@@ -23,6 +24,7 @@ export class Serializer {
     fileName: m.fileName,
     mimeType: m.mimeType,
     size: m.size,
+    bookmarks: m.bookmarks ?? [],
     createdAt: m.createdAt.toISOString(),
   })
 
@@ -41,8 +43,14 @@ export class Serializer {
     ingredients: [...(r.ingredients ?? [])]
       .sort((a, b) => a.position - b.position)
       .map(({ id, section, text, quantity, quantityMax, unit, item, note }) => ({ id, section, text, quantity, quantityMax, unit, item, note })),
-    steps: [...(r.steps ?? [])].sort((a, b) => a.position - b.position).map(({ section, text }) => ({ section, text })),
-    media: this.mediaList(r.media),
+    steps: [...(r.steps ?? [])].sort((a, b) => a.position - b.position).map(({ id, section, text }) => ({
+      id,
+      section,
+      text,
+      media: this.mediaList(r.media?.filter((m) => m.stepId === id)),
+    })),
+    // Should a step be gone, its media turns up here rather than nowhere.
+    media: this.mediaList(r.media?.filter((m) => !r.steps?.some((s) => s.id === m.stepId))),
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   })
@@ -52,7 +60,7 @@ export class Serializer {
   }
 
   private base(d: DishEntity): Omit<DishSummary, 'recipes'> {
-    const images = [d.media, ...this.ordered(d).map((r) => r.media)].flatMap((list) => this.mediaList(list)).filter((m) => m.kind === 'image')
+    const images = [d.media, ...this.ordered(d).map((r) => r.media)].flatMap((list) => this.mediaList(list)).filter((m) => m.kind === 'image' && !m.stepId)
     return {
       id: d.id,
       name: d.name,
@@ -61,7 +69,7 @@ export class Serializer {
       keywords: (d.keywords ?? []).map((k) => k.keyword).sort(),
       rating: d.rating,
       primaryRecipeId: d.primaryRecipeId,
-      cover: images[0] ?? null,
+      cover: images.find((m) => m.id === d.coverMediaId) ?? images[0] ?? null,
       createdAt: d.createdAt.toISOString(),
       updatedAt: d.updatedAt.toISOString(),
     }

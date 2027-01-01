@@ -39,11 +39,21 @@ export interface Ingredient {
 }
 
 export interface Step {
+  id: string
   section: string | null
   text: string
+  /** Pictures and videos showing how it's done. */
+  media: Media[]
 }
 
 export type MediaKind = 'image' | 'video'
+
+/** A moment in a video to skip to. */
+export interface Bookmark {
+  /** Seconds from the start. */
+  time: number
+  title: string
+}
 
 /**
  * An image or video belonging to a dish or a recipe. The bytes are never in this API:
@@ -53,8 +63,10 @@ export interface Media {
   id: string
   dishId: string | null
   recipeId: string | null
+  /** Set when it illustrates one step of the recipe. */
+  stepId: string | null
   kind: MediaKind
-  /** Storage backend: "external" (a web address) or "browser" (emulated uploads). See services/media-storage. */
+  /** "dam" (uploads, on the asset server), "external" (a web address) or "browser" (old emulated uploads). See services/media-storage. */
   provider: string
   /** The provider's id for an uploaded file; null for external media. */
   storageKey: string | null
@@ -64,6 +76,8 @@ export interface Media {
   fileName: string | null
   mimeType: string | null
   size: number | null
+  /** Titled moments of a video, in order. */
+  bookmarks: Bookmark[]
   createdAt: string
 }
 
@@ -110,7 +124,7 @@ export interface DishSummary {
   primaryRecipeId: string | null
   /** Main recipe first, then oldest first. */
   recipes: RecipeSummary[]
-  /** Image shown on the card: the dish's own first image, else one from its recipes. */
+  /** Image shown on the card: the one picked as default, else the dish's own first image, else one from its recipes. */
   cover: Media | null
   createdAt: string
   updatedAt: string
@@ -169,6 +183,10 @@ export interface LineInput {
   section?: string | null
   text: string
 }
+export interface StepInput extends LineInput {
+  /** On update, the id of the existing step this is, which keeps its media. Steps left out are deleted with theirs. */
+  id?: string
+}
 export interface CreateMediaInput {
   kind: MediaKind
   provider: string
@@ -179,9 +197,14 @@ export interface CreateMediaInput {
   mimeType?: string | null
   size?: number | null
 }
+export interface UpdateMediaInput {
+  /** Replaces them all. Videos only. */
+  bookmarks: Bookmark[]
+}
 export interface AttachMediaInput extends CreateMediaInput {
   dishId?: string
   recipeId?: string
+  stepId?: string
 }
 export interface CreateRecipeInput {
   title: string
@@ -195,7 +218,7 @@ export interface CreateRecipeInput {
   rating?: Rating
   notes?: string | null
   ingredients?: LineInput[]
-  steps?: LineInput[]
+  steps?: StepInput[]
   /** Create only. Afterwards use POST and DELETE /api/media. */
   media?: CreateMediaInput[]
 }
@@ -211,7 +234,11 @@ export interface CreateDishInput {
   /** First recipe, created together with the dish. */
   recipe?: CreateRecipeInput
 }
-export type UpdateDishInput = Partial<Omit<CreateDishInput, 'recipe'>> & { primaryRecipeId?: string }
+export type UpdateDishInput = Partial<Omit<CreateDishInput, 'recipe'>> & {
+  primaryRecipeId?: string
+  /** One of the dish's own images, to use as its cover; null goes back to the first one. */
+  coverMediaId?: string | null
+}
 
 export interface ImportRecipeInput {
   url: string
@@ -286,6 +313,8 @@ export const LIMITS = {
   name: 200,
   cuisineName: 80,
   summary: 2000,
+  bookmarks: 100,
+  bookmarkTitle: 120,
   url: 2000,
   sourceName: 200,
   notes: 50_000,

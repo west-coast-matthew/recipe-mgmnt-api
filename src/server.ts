@@ -16,6 +16,9 @@ async function main() {
     console.info(`[api] listening on http://${server.host}:${server.port}`)
   })
 
+  // Node's default of 5 minutes per request is too short for a large video on a slow network.
+  httpServer.requestTimeout = 60 * 60_000
+
   const shutdown = (signal: string) => {
     console.info(`[api] ${signal} received, shutting down`)
     httpServer.close(() => {

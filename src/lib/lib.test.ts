@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { canonicalUnit, parseIngredient } from './ingredients'
 import { extractRecipe, parseDuration } from './recipe-import'
-import { fetchPage, isPublicAddress } from './safe-fetch'
+import { fetchMedia, fetchPage, isPublicAddress } from './safe-fetch'
 import { itemKey, mergeNeeds } from './shopping'
 
 const parsed = (line: string) => {
@@ -132,6 +132,6 @@ test('import never reaches private networks', async () => {
     assert.equal(isPublicAddress(ip), false, ip)
   for (const ip of ['93.184.216.34', '2606:4700::1111']) assert.equal(isPublicAddress(ip), true, ip)
   for (const url of ['http://127.0.0.1:1/', 'http://localhost:1/', 'http://[::1]:1/', 'http://2130706433/'])
-    await assert.rejects(fetchPage(url), /private network/, url)
+    for (const fetch of [fetchPage, fetchMedia]) await assert.rejects(fetch(url), /private network/, url)
   await assert.rejects(fetchPage('file:///etc/hosts'), /Only web addresses/)
 })

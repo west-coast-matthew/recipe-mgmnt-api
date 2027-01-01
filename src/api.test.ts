@@ -94,7 +94,7 @@ test('API', { skip: enabled ? false : 'set DB_DATABASE to a *_test database' }, 
     assert.equal((await ok('PATCH', `/api/recipes/${quick.id}`, { rating: 2 })).rating, 2)
     const edited = await ok('PATCH', `/api/recipes/${quick.id}`, { steps: [{ text: 'One' }], notes: null })
     assert.equal(edited.ingredients.length, 2)
-    assert.deepEqual(edited.steps, [{ section: null, text: 'One' }])
+    assert.deepEqual(edited.steps.map((s: Body) => [s.section, s.text]), [[null, 'One']])
     const updated = await ok('PATCH', `/api/dishes/${dish.id}`, { primaryRecipeId: quick.id })
     assert.deepEqual(updated.recipes.map((r: Body) => r.id), [quick.id, guanciale.id])
     assert.equal(updated.rating, 4)
@@ -128,6 +128,33 @@ test('API', { skip: enabled ? false : 'set DB_DATABASE to a *_test database' }, 
     assert.equal((await call('POST', '/api/media', { dishId: dish.id, kind: 'image', provider: 'dam', storageKey: '1' })).status, 400)
     await ok('DELETE', `/api/media/${m.id}`)
     assert.equal((await ok('GET', `/api/dishes/${dish.id}`)).media.length, 0)
+  })
+
+  await t.test('the default image is picked from the dish\'s own images', async () => {
+    const add = (kind: string, url: string) => ok('POST', '/api/media', { dishId: dish.id, kind, provider: 'external', url })
+    const first = await add('image', 'https://e.com/1.jpg')
+    const second = await add('image', 'https://e.com/2.jpg')
+    const video = await add('video', 'https://e.com/3.mp4')
+    const cover = async () => (await ok('GET', `/api/dishes/${dish.id}`)).cover.id
+    assert.equal(await cover(), first.id)
+    assert.equal((await ok('PATCH', `/api/dishes/${dish.id}`, { coverMediaId: second.id })).cover.id, second.id)
+    for (const bad of [video.id, guanciale.media[0].id, 'x']) assert.equal((await call('PATCH', `/api/dishes/${dish.id}`, { coverMediaId: bad })).status, 400)
+    assert.equal(await cover(), second.id)
+    await ok('DELETE', `/api/media/${second.id}`)
+    assert.equal(await cover(), first.id)
+    for (const m of [first, video]) await ok('DELETE', `/api/media/${m.id}`)
+  })
+
+  await t.test('step media follows its step through edits and goes with it', async () => {
+    const path = `/api/recipes/${guanciale.id}`
+    const media = (await ok('GET', path)).media.length
+    const [a, b] = (await ok('PATCH', path, { steps: [{ text: 'Boil' }, { text: 'Toss' }] })).steps
+    for (const s of [a, b]) await ok('POST', '/api/media', { stepId: s.id, kind: 'image', provider: 'external', url: `https://e.com/${s.text}.jpg` })
+    const moved = await ok('PATCH', path, { steps: [{ text: 'New' }, { id: b.id, text: 'Toss well' }, { text: 'Boil' }] })
+    assert.deepEqual(moved.steps.map((s: Body) => [s.id === a.id || s.id === b.id, s.media.map((m: Body) => m.url)]), [[false, []], [true, ['https://e.com/Toss.jpg']], [true, ['https://e.com/Boil.jpg']]])
+    assert.equal(moved.media.length, media)
+    const fewer = await ok('PATCH', path, { steps: [{ id: a.id, text: 'Boil' }] })
+    assert.deepEqual([fewer.steps[0].media.length, fewer.media.length], [1, media])
   })
 
   await t.test('meal plan keeps calendar days exact', async () => {
