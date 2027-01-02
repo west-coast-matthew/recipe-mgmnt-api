@@ -4,13 +4,16 @@ import type { DataSource, EntityManager } from 'typeorm'
 import { DishEntity } from '../entities/DishEntity'
 import { MediaEntity } from '../entities/MediaEntity'
 import { RecipeEntity, StepEntity } from '../entities/RecipeEntity'
+import { TechniqueEntity, TechniqueStepEntity } from '../entities/TechniqueEntity'
 import { ApiError } from '../errors/api-error'
 import { fetchMedia, FetchError, type Download } from '../lib/safe-fetch'
 import { FieldReader, isUuid, requireObject } from '../lib/validation'
 import { LIMITS, type Bookmark } from '../types'
 import type { MediaStorageRegistry, StoredMediaRef } from './media-storage'
 
-type Owner = Pick<MediaEntity, 'dishId' | 'recipeId' | 'stepId'>
+type Owner = Pick<MediaEntity, 'dishId' | 'recipeId' | 'techniqueId' | 'stepId'>
+/** To fill in with the one that applies. */
+export const NO_OWNER: Owner = { dishId: null, recipeId: null, techniqueId: null, stepId: null }
 
 export class MediaService {
   constructor(
@@ -19,7 +22,7 @@ export class MediaService {
     private readonly download: (address: string) => Promise<Download> = fetchMedia,
   ) {}
 
-  /** Attaches a stored file or a web address to a dish, a recipe or a step. */
+  /** Attaches a stored file or a web address to a dish, a recipe, a technique or a step. */
   create(body: unknown): Promise<MediaEntity> {
     const input = requireObject(body)
     return this.db.transaction(async (em) => {
@@ -27,7 +30,7 @@ export class MediaService {
     })
   }
 
-  /** Sends a file to the asset server and attaches it to a dish, a recipe or a step. */
+  /** Sends a file to the asset server and attaches it to a dish, a recipe, a technique or a step. */
   async upload(params: Record<string, unknown>, mimeType: string, content: Readable): Promise<MediaEntity> {
     const read = new FieldReader(params)
     const fileName = read.requiredText('fileName', 255, true, 'The file needs a name.')
@@ -81,16 +84,20 @@ export class MediaService {
     }
   }
 
-  private async owner(em: EntityManager, { dishId, recipeId, stepId }: Record<string, unknown>): Promise<Owner> {
-    if ([dishId, recipeId, stepId].filter((id) => id !== undefined).length !== 1)
-      throw new ApiError('VALIDATION_FAILED', [{ field: 'dishId', message: 'Send either a dishId, a recipeId or a stepId.' }])
-    const id = dishId ?? recipeId ?? stepId
+  private async owner(em: EntityManager, { dishId, recipeId, techniqueId, stepId }: Record<string, unknown>): Promise<Owner> {
+    if ([dishId, recipeId, techniqueId, stepId].filter((id) => id !== undefined).length !== 1)
+      throw new ApiError('VALIDATION_FAILED', [{ field: 'dishId', message: 'Send either a dishId, a recipeId, a techniqueId or a stepId.' }])
+    const id = dishId ?? recipeId ?? techniqueId ?? stepId
     if (isUuid(id)) {
-      const none = { dishId: null, recipeId: null, stepId: null }
-      if (dishId !== undefined && (await em.existsBy(DishEntity, { id }))) return { ...none, dishId: id.toLowerCase() }
-      if (recipeId !== undefined && (await em.existsBy(RecipeEntity, { id }))) return { ...none, recipeId: id.toLowerCase() }
-      const step = stepId !== undefined && (await em.findOneBy(StepEntity, { id }))
-      if (step) return { ...none, recipeId: step.recipeId, stepId: step.id }
+      if (dishId !== undefined && (await em.existsBy(DishEntity, { id }))) return { ...NO_OWNER, dishId: id.toLowerCase() }
+      if (recipeId !== undefined && (await em.existsBy(RecipeEntity, { id }))) return { ...NO_OWNER, recipeId: id.toLowerCase() }
+      if (techniqueId !== undefined && (await em.existsBy(TechniqueEntity, { id }))) return { ...NO_OWNER, techniqueId: id.toLowerCase() }
+      if (stepId !== undefined) {
+        const step = await em.findOneBy(StepEntity, { id })
+        if (step) return { ...NO_OWNER, recipeId: step.recipeId, stepId: step.id }
+        const techniqueStep = await em.findOneBy(TechniqueStepEntity, { id })
+        if (techniqueStep) return { ...NO_OWNER, techniqueId: techniqueStep.techniqueId, stepId: techniqueStep.id }
+      }
     }
     throw new ApiError('NOT_FOUND')
   }

@@ -5,6 +5,7 @@ export const ERRORS: Record<ErrorCode, { status: number; message: string }> = {
   VALIDATION_FAILED: { status: 400, message: 'Some fields need attention.' },
   NOT_FOUND: { status: 404, message: 'That item no longer exists. It may have been deleted.' },
   DUPLICATE_CUISINE: { status: 409, message: 'A cuisine with this name already exists here.' },
+  DUPLICATE_TOPIC: { status: 409, message: 'A topic with this name already exists here.' },
   IMPORT_FAILED: { status: 422, message: "Couldn't import a recipe from that page." },
   INTERNAL_ERROR: { status: 500, message: 'Something went wrong on the server. Try again.' },
   SERVICE_UNAVAILABLE: { status: 503, message: 'The server is unavailable right now. Try again in a moment.' },

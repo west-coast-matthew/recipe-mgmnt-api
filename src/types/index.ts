@@ -6,6 +6,8 @@
  *   Dish     a general food dish ("Carbonara"). Holds one or more recipes.
  *   Recipe   one actual way of making a dish: a variant to compare with the others.
  *            One of a dish's recipes is its main recipe (Dish.primaryRecipeId).
+ *   Technique  a base method ("Bisque") with steps of its own. A dish can name the ones it builds on.
+ *   Topic    what techniques are grouped by. Nests like cuisines: Soups > Cream soups.
  */
 
 /** 0 means "not rated"; 1–5 are stars. */
@@ -56,14 +58,15 @@ export interface Bookmark {
 }
 
 /**
- * An image or video belonging to a dish or a recipe. The bytes are never in this API:
+ * An image or video belonging to a dish, a recipe or a technique. The bytes are never in this API:
  * `provider` says where they are, and `storageKey` or `url` says how to get them.
  */
 export interface Media {
   id: string
   dishId: string | null
   recipeId: string | null
-  /** Set when it illustrates one step of the recipe. */
+  techniqueId: string | null
+  /** Set when it illustrates one step of the recipe or technique. */
   stepId: string | null
   kind: MediaKind
   /** "dam" (uploads, on the asset server), "external" (a web address) or "browser" (old emulated uploads). See services/media-storage. */
@@ -103,6 +106,36 @@ export interface Recipe {
   updatedAt: string
 }
 
+/** A topic that techniques are filed under, or a subtopic when it has a parent. */
+export interface TechniqueTopic {
+  id: string
+  name: string
+  parentId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface TechniqueSummary {
+  id: string
+  name: string
+  description: string | null
+  topicId: string | null
+  /** Its own first image, else one from its steps. */
+  cover: Media | null
+  /** How many dishes use it. */
+  dishCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface Technique extends TechniqueSummary {
+  steps: Step[]
+  /** Media of the technique itself; each step carries its own. */
+  media: Media[]
+  /** The dishes that use it, by name. */
+  dishes: DishSummary[]
+}
+
 /** What lists, pickers and the planner need to know about a recipe. */
 export interface RecipeSummary {
   id: string
@@ -118,6 +151,8 @@ export interface DishSummary {
   name: string
   description: string | null
   cuisineId: string | null
+  /** The techniques it builds on. */
+  techniqueIds: string[]
   keywords: string[]
   rating: Rating
   /** The main recipe; null only while the dish has no recipes. */
@@ -204,6 +239,8 @@ export interface UpdateMediaInput {
 export interface AttachMediaInput extends CreateMediaInput {
   dishId?: string
   recipeId?: string
+  techniqueId?: string
+  /** A step of a recipe or of a technique. */
   stepId?: string
 }
 export interface CreateRecipeInput {
@@ -228,6 +265,8 @@ export interface CreateDishInput {
   name: string
   description?: string | null
   cuisineId?: string | null
+  /** On update, replaces them all. */
+  techniqueIds?: string[]
   keywords?: string[]
   rating?: Rating
   notes?: string | null
@@ -239,6 +278,14 @@ export type UpdateDishInput = Partial<Omit<CreateDishInput, 'recipe'>> & {
   /** One of the dish's own images, to use as its cover; null goes back to the first one. */
   coverMediaId?: string | null
 }
+
+export interface CreateTechniqueInput {
+  name: string
+  description?: string | null
+  topicId?: string | null
+  steps?: StepInput[]
+}
+export type UpdateTechniqueInput = Partial<CreateTechniqueInput>
 
 export interface ImportRecipeInput {
   url: string
@@ -290,11 +337,18 @@ export interface DeleteCuisineResult {
   movedDishIds: string[]
   movedTo: string | null
 }
+export interface DeleteTopicResult {
+  id: string
+  deletedTopicIds: string[]
+  movedTechniqueIds: string[]
+  movedTo: string | null
+}
 
 export type ErrorCode =
   | 'VALIDATION_FAILED'
   | 'NOT_FOUND'
   | 'DUPLICATE_CUISINE'
+  | 'DUPLICATE_TOPIC'
   | 'IMPORT_FAILED'
   | 'INTERNAL_ERROR'
   | 'SERVICE_UNAVAILABLE'
@@ -312,6 +366,8 @@ export interface ErrorBody {
 export const LIMITS = {
   name: 200,
   cuisineName: 80,
+  topicName: 80,
+  techniqueDescription: 10_000,
   summary: 2000,
   bookmarks: 100,
   bookmarkTitle: 120,

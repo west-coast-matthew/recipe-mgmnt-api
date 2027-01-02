@@ -7,9 +7,10 @@ import { ApiError } from '../errors/api-error'
 import { parseIngredient } from '../lib/ingredients'
 import { fetchPage, FetchError } from '../lib/safe-fetch'
 import { extractRecipe } from '../lib/recipe-import'
+import { stepIds } from '../lib/step-ids'
 import { FieldReader, requireObject } from '../lib/validation'
 import { LIMITS, type ImportedRecipe, type LineInput, type StepInput } from '../types'
-import type { MediaService } from './media-service'
+import { NO_OWNER, type MediaService } from './media-service'
 
 export const RECIPE_RELATIONS: FindOptionsRelations<RecipeEntity> = { ingredients: true, steps: true, media: true }
 
@@ -45,7 +46,7 @@ export class RecipeService {
     await em.insert(RecipeEntity, { ...fields, title: fields.title!, id, dishId: dish.id })
     await this.saveIngredients(em, id, ingredients ?? [])
     await this.saveSteps(em, id, steps ?? [])
-    for (const item of (input.media as unknown[] | undefined) ?? []) await this.media.attach(em, { dishId: null, recipeId: id, stepId: null }, item, `${prefix}media.`)
+    for (const item of (input.media as unknown[] | undefined) ?? []) await this.media.attach(em, { ...NO_OWNER, recipeId: id }, item, `${prefix}media.`)
     if (!dish.primaryRecipeId) await em.update(DishEntity, { id: dish.id }, { primaryRecipeId: id })
     return this.find(em, id)
   }
@@ -147,13 +148,9 @@ export class RecipeService {
     )
   }
 
-  /** Saves the steps in order and returns their ids. A step that was there before keeps its id, and with it its media. */
+  /** Saves the steps in order and returns their ids. */
   private async saveSteps(em: EntityManager, recipeId: string, lines: StepInput[], before: StepEntity[] = []): Promise<Set<string>> {
-    const left = new Map(before.map((s) => [s.id, s.text]))
-    const take = (id: string | undefined) => (id && left.delete(id) ? id : undefined)
-    const known = lines.map(({ id }) => take(id))
-    // Without an id, the same words mean the same step.
-    const ids = lines.map(({ text }, i) => known[i] ?? take([...left].find(([, old]) => old === text)?.[0]) ?? randomUUID())
+    const ids = stepIds(lines, before)
     if (lines.length) await em.insert(StepEntity, lines.map(({ section, text }, position) => ({ id: ids[position], recipeId, position, section: section ?? null, text })))
     return new Set(ids)
   }

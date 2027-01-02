@@ -3,6 +3,7 @@ import { LIMITS, type Rating } from '../types'
 import { CuisineEntity } from './CuisineEntity'
 import type { MediaEntity } from './MediaEntity'
 import type { RecipeEntity } from './RecipeEntity'
+import { TechniqueEntity } from './TechniqueEntity'
 
 /** A general food dish. The recipes under it are the actual ways of making it. */
 @Entity({ name: 'dishes' })
@@ -41,6 +42,10 @@ export class DishEntity {
   @OneToMany(() => KeywordEntity, (k) => k.dish)
   keywords?: KeywordEntity[]
 
+  /** Links to the techniques it builds on. */
+  @OneToMany(() => DishTechniqueEntity, (l) => l.dish)
+  techniques?: DishTechniqueEntity[]
+
   // Lazy string references avoid circular imports between the entity files.
   @OneToMany('RecipeEntity', 'dish')
   recipes?: RecipeEntity[]
@@ -68,4 +73,23 @@ export class KeywordEntity {
   @ManyToOne(() => DishEntity, (d) => d.keywords, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'dishId', foreignKeyConstraintName: 'FK_dish_keywords_dishId' })
   dish?: DishEntity
+}
+
+/** A technique that a dish builds on. */
+@Entity({ name: 'dish_techniques' })
+export class DishTechniqueEntity {
+  @PrimaryColumn({ type: 'char', length: 36 })
+  dishId: string
+
+  @Index('IDX_dish_techniques_techniqueId')
+  @PrimaryColumn({ type: 'char', length: 36 })
+  techniqueId: string
+
+  @ManyToOne(() => DishEntity, (d) => d.techniques, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'dishId', foreignKeyConstraintName: 'FK_dish_techniques_dishId' })
+  dish?: DishEntity
+
+  @ManyToOne(() => TechniqueEntity, (t) => t.dishes, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'techniqueId', foreignKeyConstraintName: 'FK_dish_techniques_techniqueId' })
+  technique?: TechniqueEntity
 }

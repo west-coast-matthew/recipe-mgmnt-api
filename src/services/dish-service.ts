@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { Brackets, type DataSource, type EntityManager, In } from 'typeorm'
 import { CuisineEntity } from '../entities/CuisineEntity'
-import { DishEntity, KeywordEntity } from '../entities/DishEntity'
+import { DishEntity, DishTechniqueEntity, KeywordEntity } from '../entities/DishEntity'
 import { MediaEntity } from '../entities/MediaEntity'
 import { RecipeEntity } from '../entities/RecipeEntity'
+import { TechniqueEntity } from '../entities/TechniqueEntity'
 import { ApiError } from '../errors/api-error'
 import { FieldReader, isUuid, requireObject } from '../lib/validation'
 import { LIMITS } from '../types'
-import { subtree } from './cuisine-service'
+import { subtree } from './category-service'
 import type { MediaService } from './media-service'
 import { RECIPE_RELATIONS, type RecipeService } from './recipe-service'
 
@@ -54,7 +55,7 @@ export class DishService {
     }
     return this.db.getRepository(DishEntity).find({
       where: ids && { id: In(ids) },
-      relations: { keywords: true, media: true, recipes: { media: true } },
+      relations: { keywords: true, techniques: true, media: true, recipes: { media: true } },
       relationLoadStrategy: 'query',
       order: { createdAt: 'DESC', id: 'ASC' },
     })
@@ -67,21 +68,22 @@ export class DishService {
   create(body: unknown): Promise<DishEntity> {
     return this.db.transaction(async (em) => {
       const input = requireObject(body)
-      const { fields, keywords } = await this.read(em, input, true)
+      const { fields, keywords, techniqueIds } = await this.read(em, input, true)
       const id = randomUUID()
       await em.insert(DishEntity, { ...fields, name: fields.name!, id })
       await this.saveKeywords(em, id, keywords ?? [])
+      await this.saveTechniques(em, id, techniqueIds ?? [])
       if (input.recipe !== undefined) await this.recipes.insert(em, await em.findOneByOrFail(DishEntity, { id }), input.recipe, 'recipe.')
       return this.find(em, id)
     })
   }
 
-  /** Partial update. Sending keywords replaces them all. */
+  /** Partial update. Sending keywords or techniqueIds replaces them all. */
   update(id: string, body: unknown): Promise<DishEntity> {
     return this.db.transaction(async (em) => {
       if (!(await em.existsBy(DishEntity, { id }))) throw new ApiError('NOT_FOUND')
       const input = requireObject(body)
-      const { fields, keywords } = await this.read(em, input, false)
+      const { fields, keywords, techniqueIds } = await this.read(em, input, false)
       const changes: Partial<DishEntity> = { ...fields }
       if (input.primaryRecipeId !== undefined) {
         const recipeId = input.primaryRecipeId
@@ -99,6 +101,10 @@ export class DishService {
       if (keywords) {
         await em.delete(KeywordEntity, { dishId: id })
         await this.saveKeywords(em, id, keywords)
+      }
+      if (techniqueIds) {
+        await em.delete(DishTechniqueEntity, { dishId: id })
+        await this.saveTechniques(em, id, techniqueIds)
       }
       return this.find(em, id)
     })
@@ -119,7 +125,7 @@ export class DishService {
   private async find(em: EntityManager, id: string): Promise<DishEntity> {
     const found = await em.findOne(DishEntity, {
       where: { id },
-      relations: { keywords: true, media: true, recipes: RECIPE_RELATIONS },
+      relations: { keywords: true, techniques: true, media: true, recipes: RECIPE_RELATIONS },
       relationLoadStrategy: 'query',
     })
     if (!found) throw new ApiError('NOT_FOUND')
@@ -142,6 +148,17 @@ export class DishService {
       else read.fail('cuisineId', 'That cuisine no longer exists. Pick another.')
     }
 
+    let techniqueIds: string[] | undefined
+    const sentIds = read.raw('techniqueIds')
+    if (sentIds !== undefined) {
+      if (!Array.isArray(sentIds) || !sentIds.every(isUuid)) read.fail('techniqueIds', 'Send the techniques as a list of ids.')
+      else {
+        techniqueIds = [...new Set(sentIds.map((t) => t.toLowerCase()))]
+        if ((await em.countBy(TechniqueEntity, { id: In(techniqueIds) })) < techniqueIds.length)
+          read.fail('techniqueIds', 'One of those techniques no longer exists. Remove it and try again.')
+      }
+    }
+
     let keywords: string[] | undefined
     const sent = read.raw('keywords')
     if (sent !== undefined) {
@@ -159,10 +176,14 @@ export class DishService {
       }
     }
     read.done()
-    return { fields: Object.fromEntries(Object.entries(all).filter(isDefined)) as Partial<typeof all>, keywords }
+    return { fields: Object.fromEntries(Object.entries(all).filter(isDefined)) as Partial<typeof all>, keywords, techniqueIds }
   }
 
   private async saveKeywords(em: EntityManager, dishId: string, keywords: string[]) {
     if (keywords.length) await em.insert(KeywordEntity, keywords.map((keyword) => ({ dishId, keyword })))
+  }
+
+  private async saveTechniques(em: EntityManager, dishId: string, techniqueIds: string[]) {
+    if (techniqueIds.length) await em.insert(DishTechniqueEntity, techniqueIds.map((techniqueId) => ({ dishId, techniqueId })))
   }
 }

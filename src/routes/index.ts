@@ -9,6 +9,8 @@ import type { MediaStorageRegistry } from '../services/media-storage'
 import { MediaService } from '../services/media-service'
 import { RecipeService } from '../services/recipe-service'
 import { ShoppingListService } from '../services/shopping-list-service'
+import { TechniqueService } from '../services/technique-service'
+import { TechniqueTopicService } from '../services/technique-topic-service'
 
 /** Everything under /api. Rules live in the services; routes only map HTTP to calls. See docs/API.md. */
 export function apiRouter(db: DataSource, storage: MediaStorageRegistry): Router {
@@ -18,6 +20,8 @@ export function apiRouter(db: DataSource, storage: MediaStorageRegistry): Router
   const recipes = new RecipeService(db, media)
   const dishes = new DishService(db, recipes, media)
   const cuisines = new CuisineService(db)
+  const topics = new TechniqueTopicService(db)
+  const techniques = new TechniqueService(db, media)
   const plan = new MealPlanService(db)
   const shopping = new ShoppingListService(db)
 
@@ -50,6 +54,21 @@ export function apiRouter(db: DataSource, storage: MediaStorageRegistry): Router
     res.status(204).end()
   })
   router.post('/recipe-imports', async (req, res) => void res.json({ data: await recipes.import(req.body) }))
+
+  /* ----- Techniques ----- */
+  router.get('/technique-topics', async (_req, res) => void res.json(listOf(await topics.list())))
+  router.get('/technique-topics/:id', async (req, res) => void res.json({ data: await topics.get(id(req.params.id)) }))
+  router.post('/technique-topics', async (req, res) => void res.status(201).json({ data: await topics.create(req.body) }))
+  router.patch('/technique-topics/:id', async (req, res) => void res.json({ data: await topics.update(id(req.params.id), req.body) }))
+  router.delete('/technique-topics/:id', async (req, res) => void res.json({ data: await topics.delete(id(req.params.id)) }))
+  router.get('/techniques', async (_req, res) => void res.json(listOf((await techniques.list()).map(to.techniqueSummary))))
+  router.get('/techniques/:id', async (req, res) => void res.json({ data: to.technique(await techniques.get(id(req.params.id))) }))
+  router.post('/techniques', async (req, res) => void res.status(201).json({ data: to.technique(await techniques.create(req.body)) }))
+  router.patch('/techniques/:id', async (req, res) => void res.json({ data: to.technique(await techniques.update(id(req.params.id), req.body)) }))
+  router.delete('/techniques/:id', async (req, res) => {
+    await techniques.delete(id(req.params.id))
+    res.status(204).end()
+  })
 
   /* ----- Media ----- */
   router.post('/media', async (req, res) => void res.status(201).json({ data: to.media(await media.create(req.body)) }))

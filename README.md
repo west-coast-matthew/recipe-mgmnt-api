@@ -3,7 +3,8 @@
 REST backend for [recipe-mgmnt-ui](../recipe-mgmnt-ui). TypeScript on Node, Express 5, TypeORM, MariaDB.
 
 A **dish** ("Carbonara") belongs to a **cuisine** (Italian > Roman) and holds one or more **recipes**
-to compare. One of them is the main recipe.
+to compare. One of them is the main recipe. A dish can build on **techniques** ("Bisque"), each with
+steps of its own and filed under a **topic** (Soups > Cream soups).
 
 ## Setup
 

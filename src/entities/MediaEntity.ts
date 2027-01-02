@@ -2,10 +2,11 @@ import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, Primary
 import { LIMITS, type Bookmark, type MediaKind } from '../types'
 import { DishEntity } from './DishEntity'
 import { RecipeEntity } from './RecipeEntity'
+import { TechniqueEntity } from './TechniqueEntity'
 
 /**
  * A reference to an image or video held by a storage provider (services/media-storage).
- * Belongs to exactly one dish or recipe, or to a step of a recipe.
+ * Belongs to exactly one dish, recipe or technique, or to a step of a recipe or technique.
  */
 @Entity({ name: 'media' })
 export class MediaEntity {
@@ -28,7 +29,18 @@ export class MediaEntity {
   @JoinColumn({ name: 'recipeId', foreignKeyConstraintName: 'FK_media_recipeId' })
   recipe?: RecipeEntity | null
 
-  /** The step of that recipe it illustrates, if any. No foreign key: steps are rewritten on every edit. RecipeService removes media of deleted steps. */
+  @Index('IDX_media_techniqueId')
+  @Column({ type: 'char', length: 36, nullable: true })
+  techniqueId: string | null
+
+  @ManyToOne(() => TechniqueEntity, (t) => t.media, { onDelete: 'CASCADE', nullable: true })
+  @JoinColumn({ name: 'techniqueId', foreignKeyConstraintName: 'FK_media_techniqueId' })
+  technique?: TechniqueEntity | null
+
+  /**
+   * The step of that recipe or technique it illustrates, if any. No foreign key: steps are rewritten on
+   * every edit. RecipeService and TechniqueService remove media of deleted steps.
+   */
   @Column({ type: 'char', length: 36, nullable: true })
   stepId: string | null
 

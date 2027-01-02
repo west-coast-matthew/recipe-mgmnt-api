@@ -157,6 +157,50 @@ test('API', { skip: enabled ? false : 'set DB_DATABASE to a *_test database' }, 
     assert.deepEqual([fewer.steps[0].media.length, fewer.media.length], [1, media])
   })
 
+  await t.test('techniques: grouped by topic, with steps and media of their own, linked from dishes', async () => {
+    const soups = await ok('POST', '/api/technique-topics', { name: 'Soups' })
+    const cream = await ok('POST', '/api/technique-topics', { name: 'Cream soups', parentId: soups.id })
+    assert.equal((await call('POST', '/api/technique-topics', { name: 'soups' })).body.error.code, 'DUPLICATE_TOPIC')
+
+    const bisque = await ok('POST', '/api/techniques', { name: 'Bisque', description: 'Shellfish base', topicId: cream.id, steps: [{ text: 'Sear the shells' }, { section: 'Finish', text: 'Add cream' }] })
+    const path = `/api/techniques/${bisque.id}`
+    assert.deepEqual(bisque.steps.map((s: Body) => [s.section, s.text, s.media]), [[null, 'Sear the shells', []], ['Finish', 'Add cream', []]])
+    assert.equal((await call('POST', '/api/techniques', { name: ' ', topicId: bisque.id })).body.error.details.length, 2)
+
+    const add = (owner: object, kind: string, name: string) => ok('POST', '/api/media', { ...owner, kind, provider: 'external', url: `https://e.com/${name}` })
+    const [sear, finish] = bisque.steps
+    await add({ stepId: sear.id }, 'image', 'sear.jpg')
+    const clip = await add({ stepId: finish.id }, 'video', 'finish.mp4')
+    assert.deepEqual([clip.techniqueId, clip.recipeId, clip.stepId], [bisque.id, null, finish.id])
+    assert.equal((await ok('GET', path)).cover.url, 'https://e.com/sear.jpg')
+    await add({ techniqueId: bisque.id }, 'image', 'bisque.jpg')
+
+    // Steps keep their media when edited and take it with them when removed.
+    const edited = await ok('PATCH', path, { steps: [{ id: finish.id, text: 'Add cream slowly' }] })
+    assert.deepEqual(edited.steps.map((s: Body) => s.media.map((m: Body) => m.url)), [['https://e.com/finish.mp4']])
+    assert.deepEqual(edited.media.map((m: Body) => m.url), ['https://e.com/bisque.jpg'])
+    assert.equal(edited.cover.url, 'https://e.com/bisque.jpg')
+
+    const stock = await ok('POST', '/api/techniques', { name: 'Shellfish stock' })
+    const both = [bisque.id, stock.id].sort()
+    assert.deepEqual(dish.techniqueIds, [])
+    assert.deepEqual((await ok('PATCH', `/api/dishes/${dish.id}`, { techniqueIds: [...both, bisque.id] })).techniqueIds, both)
+    assert.deepEqual((await ok('PATCH', `/api/dishes/${dish.id}`, { rating: 4 })).techniqueIds, both)
+    assert.equal((await call('PATCH', `/api/dishes/${dish.id}`, { techniqueIds: [stock.id, soups.id] })).status, 400)
+    assert.deepEqual((await ok('GET', path)).dishes.map((d: Body) => [d.id, d.recipes.length]), [[dish.id, 2]])
+    assert.deepEqual((await ok('GET', '/api/techniques')).map((x: Body) => [x.name, x.dishCount, x.steps]), [['Bisque', 1, undefined], ['Shellfish stock', 1, undefined]])
+
+    const moved = await ok('DELETE', `/api/technique-topics/${cream.id}`)
+    assert.deepEqual([moved.movedTechniqueIds, moved.movedTo], [[bisque.id], soups.id])
+    await ok('DELETE', `/api/technique-topics/${soups.id}`)
+    assert.equal((await ok('GET', path)).topicId, null)
+
+    await ok('DELETE', path)
+    assert.deepEqual((await ok('GET', `/api/dishes/${dish.id}`)).techniqueIds, [stock.id])
+    assert.deepEqual((await ok('PATCH', `/api/dishes/${dish.id}`, { techniqueIds: [] })).techniqueIds, [])
+    assert.equal((await call('DELETE', `/api/media/${clip.id}`)).status, 404)
+  })
+
   await t.test('meal plan keeps calendar days exact', async () => {
     const e = await ok('POST', '/api/meal-plan', { date: '2027-03-14', slot: 'dinner', recipeId: guanciale.id, servings: 8 })
     assert.equal(e.date, '2027-03-14')
